@@ -1,0 +1,58 @@
+name: sniper-a1
+
+on:
+  schedule:
+    # Cada 15 minutos. GitHub puede retrasar el disparo unos minutos.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sniper-a1
+  cancel-in-progress: false
+
+jobs:
+  intento:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    env:
+      OCI_REGION: us-phoenix-1
+      OCI_SUBNET_OCID: ocid1.subnet.oc1.phx.aaaaaaaanygintn7e3gww6cpkvy5hfhudob4nxzdu5ykgqfk6iz7vhyqakza
+      OCI_IMAGE_OCID: ocid1.image.oc1.phx.aaaaaaaazaq7x2lteh65i4y7mrffrx5j6njzukbzrqkpijhcngv7xaqsu3oq
+      OCI_ADS: "BnEk:PHX-AD-1,BnEk:PHX-AD-2,BnEk:PHX-AD-3"
+      INSTANCE_NAME: vps-laboratorio
+      OCPUS: "2"
+      MEMORY_GB: "12"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar SDK de OCI
+        run: pip install --disable-pip-version-check "oci==2.193.0"
+
+      - name: Un intento de lanzamiento
+        env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_API_KEY_B64: ${{ secrets.OCI_API_KEY_B64 }}
+          OCI_KEY_PASSPHRASE: ${{ secrets.OCI_KEY_PASSPHRASE }}
+        run: python scripts/sniper.py
+
+      - name: Guardar resultado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instance
+          path: instance.json
+          if-no-files-found: ignore
+          retention-days: 7
