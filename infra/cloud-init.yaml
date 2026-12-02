@@ -1,0 +1,92 @@
+#cloud-config
+# ---------------------------------------------------------------------------
+# cloud-init para vps-laboratorio (Ubuntu Server 24.04 ARM64)
+# ---------------------------------------------------------------------------
+
+hostname: vps-laboratorio
+fqdn: vps-laboratorio.local
+prefer_fqdn_over_hostname: false
+manage_etc_hosts: true
+
+timezone: America/Bogota
+locale: en_US.UTF-8
+
+ssh_pwauth: false
+disable_root: true
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - curl
+  - wget
+  - git
+  - nano
+  - htop
+  - btop
+  - unzip
+  - jq
+  - ca-certificates
+  - gnupg
+  - ufw
+  - fail2ban
+  - chrony
+  - dnsutils
+  - traceroute
+  - mtr-tiny
+  - iperf3
+  - tcpdump
+  - net-tools
+  - tmux
+  - rsync
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-hardening.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      # Endurecimiento SSH - vps-laboratorio
+      PubkeyAuthentication yes
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      PermitEmptyPasswords no
+      X11Forwarding no
+
+  - path: /etc/fail2ban/jail.d/sshd.local
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [sshd]
+      enabled = true
+      backend = systemd
+      maxretry = 5
+      findtime = 10m
+      bantime = 1h
+      ignoreip = 127.0.0.1/8 ::1 152.200.178.13
+
+runcmd:
+  # Zona horaria
+  - [timedatectl, set-timezone, America/Bogota]
+
+  # Firewall: permitir SSH ANTES de habilitar UFW
+  - [ufw, default, deny, incoming]
+  - [ufw, default, allow, outgoing]
+  - [ufw, allow, "22/tcp", comment, "SSH administrado"]
+  - [ufw, --force, enable]
+
+  # Servicios de seguridad y hora
+  - [systemctl, enable, --now, fail2ban]
+  - [systemctl, enable, --now, chrony]
+
+  # Validar y recargar SSH (la clave ya fue inyectada por OCI)
+  - [sshd, -t]
+  - [systemctl, reload, ssh]
+
+  # Evidencia para validación posterior
+  - [bash, -lc, "ufw status verbose > /var/log/ufw-status.txt 2>&1"]
+  - [bash, -lc, "systemctl is-active fail2ban > /var/log/fail2ban-status.txt 2>&1"]
+  - [bash, -lc, "systemctl is-active chrony >> /var/log/fail2ban-status.txt 2>&1"]
+  - [bash, -lc, "uname -m > /var/log/vps-hw.txt; nproc >> /var/log/vps-hw.txt; free -h >> /var/log/vps-hw.txt"]
+
+final_message: "vps-laboratorio lista. cloud-init finalizado tras $UPTIME segundos."
