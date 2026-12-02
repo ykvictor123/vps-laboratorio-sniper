@@ -34,6 +34,13 @@ def summary(text):
             fh.write(text + "\n")
 
 
+def output(name, value):
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("%s=%s\n" % (name, value))
+
+
 def fail(message, code=1):
     print(message)
     summary("**Error:** " + message)
@@ -179,6 +186,9 @@ def main():
         json.dump(result, fh, indent=2, ensure_ascii=False)
 
     print("LISTA " + json.dumps(result, ensure_ascii=False))
+    output("created", "true")
+    output("instance_id", instance.id)
+    output("public_ip", public_ip or "")
     summary(
         "\n".join(
             [
