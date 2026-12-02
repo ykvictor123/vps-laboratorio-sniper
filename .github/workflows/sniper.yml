@@ -3,7 +3,7 @@ name: sniper-a1
 on:
   schedule:
     # Cada 15 minutos. GitHub puede retrasar el disparo unos minutos.
-    - cron: "*/15 * * * *"
+    - cron: "2,17,32,47 * * * *"
   workflow_dispatch:
 
 permissions:
