@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: sniper-a1
@@ -40,6 +41,7 @@ jobs:
         run: pip install --disable-pip-version-check "oci==2.193.0"
 
       - name: Un intento de lanzamiento
+        id: launch
         env:
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
           OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
@@ -56,3 +58,9 @@ jobs:
           path: instance.json
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Desactivar el sniper
+        if: steps.launch.outputs.created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable sniper.yml
