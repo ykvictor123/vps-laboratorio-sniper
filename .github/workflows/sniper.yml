@@ -1,10 +1,17 @@
 name: sniper-a1
 
+# El evento schedule no crea ejecuciones de forma fiable.
+# Cada ejecucion hace un bucle de intentos y al terminar dispara la siguiente
+# con workflow_dispatch, que SI funciona segun la documentacion de GitHub.
+
 on:
-  schedule:
-    # Cada 15 minutos. GitHub puede retrasar el disparo unos minutos.
-    - cron: "2,17,32,47 * * * *"
   workflow_dispatch:
+    inputs:
+      test:
+        description: "Prueba rapida: 2 intentos y encadena la siguiente ejecucion"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +24,7 @@ concurrency:
 jobs:
   intento:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 330
 
     env:
       OCI_REGION: us-phoenix-1
@@ -40,7 +47,7 @@ jobs:
       - name: Instalar SDK de OCI
         run: pip install --disable-pip-version-check "oci==2.193.0"
 
-      - name: Un intento de lanzamiento
+      - name: Reintentos
         id: launch
         env:
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -48,14 +55,37 @@ jobs:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_API_KEY_B64: ${{ secrets.OCI_API_KEY_B64 }}
           OCI_KEY_PASSPHRASE: ${{ secrets.OCI_KEY_PASSPHRASE }}
-        run: python scripts/sniper.py
+          TEST_MODE: ${{ inputs.test }}
+        run: |
+          if [ "$TEST_MODE" = "true" ]; then
+            MAX=2; SLEEP=20; COOLDOWN=20
+          else
+            MAX=60; SLEEP=300; COOLDOWN=1800
+          fi
+          BASE="${GITHUB_RUN_NUMBER}"
+          for i in $(seq 1 "$MAX"); do
+            RN=$((BASE + i))
+            echo "=== intento $i / $MAX (numero $RN) ==="
+            GITHUB_RUN_NUMBER="$RN" python scripts/sniper.py 2>&1 | tee "intento_${i}.log"
+            if grep -q 'RATE_LIMITED' "intento_${i}.log"; then
+              echo "429: esperando $COOLDOWN s"
+              sleep "$COOLDOWN"
+            else
+              sleep "$SLEEP"
+            fi
+          done
+          if [ -f instance.json ]; then
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Guardar resultado
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: instance
-          path: instance.json
+          path: |
+            instance.json
+            intento_*.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -64,3 +94,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable sniper.yml
+
+      - name: Encadenar siguiente ejecución
+        if: always() && steps.launch.outputs.created != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run sniper.yml --ref main -F test=false
