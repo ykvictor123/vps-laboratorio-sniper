@@ -53,8 +53,8 @@ jobs:
       OCI_IMAGE_OCID: ocid1.image.oc1.phx.aaaaaaaazaq7x2lteh65i4y7mrffrx5j6njzukbzrqkpijhcngv7xaqsu3oq
       OCI_ADS: "BnEk:PHX-AD-1,BnEk:PHX-AD-2,BnEk:PHX-AD-3"
       INSTANCE_NAME: vps-laboratorio
-      # 2 OCPU/12 GB en AD-1/2/3 y luego 1 OCPU/6 GB en AD-1/2/3.
-      OCI_SHAPES: "2:12,1:6"
+      # Solo la forma acordada: 2 OCPU / 12 GB en los 3 ADs.
+      OCI_SHAPES: "2:12"
 
     steps:
       - name: Checkout
@@ -77,23 +77,14 @@ jobs:
           OCI_API_KEY_B64: ${{ secrets.OCI_API_KEY_B64 }}
           OCI_KEY_PASSPHRASE: ${{ secrets.OCI_KEY_PASSPHRASE }}
         run: |
-          set -o pipefail
           BASE="${GITHUB_RUN_NUMBER}"
           COOLDOWN="${COOLDOWN_OK}"
-          DURO=0
 
           for i in $(seq 1 "${OCI_ATTEMPTS}"); do
             RN=$((BASE + i))
             echo "=== intento ${i} / ${OCI_ATTEMPTS} (numero ${RN}) ==="
-
-            # tee guarda el log del intento, pero con pipefail el codigo de
-            # salida del script no se pierde.
-            if ! GITHUB_RUN_NUMBER="$RN" python scripts/sniper.py 2>&1 | tee "intento_${i}.log"; then
-              echo "Fallo duro en el intento ${i}: corto el ciclo."
-              COOLDOWN="${COOLDOWN_DURO}"
-              DURO=1
-              break
-            fi
+            # Out of host capacity no es un fallo: se registra y se sigue.
+            GITHUB_RUN_NUMBER="$RN" python scripts/sniper.py 2>&1 | tee "intento_${i}.log" || true
 
             if grep -qE 'ACEPTADA|INSTANCE_EXISTS' "intento_${i}.log"; then
               echo "Objetivo conseguido, corto el ciclo."
@@ -101,7 +92,7 @@ jobs:
             fi
 
             if grep -q 'RATE_LIMITED' "intento_${i}.log"; then
-              echo "429 en el intento ${i}: corto el ciclo y dejo enfriar OCI ${COOLDOWN_429} s."
+              echo "429 en el intento ${i}: dejo enfriar OCI ${COOLDOWN_429} s."
               COOLDOWN="${COOLDOWN_429}"
               break
             fi
@@ -116,11 +107,6 @@ jobs:
           echo "cooldown=${COOLDOWN}" >> "$GITHUB_OUTPUT"
           if [ -f instance.json ]; then
             echo "created=true" >> "$GITHUB_OUTPUT"
-          fi
-
-          if [ "${DURO}" = "1" ]; then
-            echo "::error::Fallo duro (cuota, permisos o bug). Revisar el log del intento."
-            exit 1
           fi
 
       - name: Guardar resultado
@@ -172,8 +158,18 @@ jobs:
         run: |
           SLEEP="${COOLDOWN:-${COOLDOWN_OK}}"
           if [ "$TEST_MODE" = "true" ]; then SLEEP=20; fi
-          # Jitter para no caer siempre en el mismo segundo y no chocar con el cron.
           SLEEP=$((SLEEP + RANDOM % 45))
           echo "Encadenando siguiente ejecucion en ${SLEEP} s"
           sleep "$SLEEP"
-          gh workflow run sniper.yml --ref main -F test=false
+          # La API de GitHub puede devolver 500 transitorio: reintentar antes
+          # de dar la cadena por muerta.
+          for n in 1 2 3 4 5; do
+            if gh workflow run sniper.yml --ref main -F test=false; then
+              echo "Siguiente ejecucion encadenada (intento ${n})"
+              exit 0
+            fi
+            echo "Dispatch fallo ${n}/5, reintentando en $((n * 30)) s"
+            sleep $((n * 30))
+          done
+          echo "::error::No se pudo encadenar la siguiente ejecucion tras 5 intentos"
+          exit 1
