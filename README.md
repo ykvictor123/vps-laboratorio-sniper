@@ -6,7 +6,7 @@ Este repositorio solo existe para el reintento. La infraestructura real (VCN, su
 
 ## Cómo funciona
 
-- `GitHub Actions` ejecuta `scripts/sniper.py` con **un solo intento** por ejecución.
+- `GitHub Actions` ejecuta `scripts/sniper.py` **6 veces por ciclo**: los 6 intentos del plan (2/12 y 1/6 en cada AD). Si alguno crea la instancia, el ciclo se corta enseguida.
 - Hay **dos vías de disparo**:
   - `schedule`: cron `2,17,32,47 * * * *` (cada 15 min). Es la red de seguridad; GitHub puede retrasar el disparo unos minutos.
   - `workflow_dispatch`: manual o encadenado. Si no se creó la instancia, la propia ejecución lanza la siguiente tras **~4 min** (20 s si se usa el input `test=true`).
