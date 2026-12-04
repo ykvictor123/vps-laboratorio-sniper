@@ -7,7 +7,7 @@ Pensado para GitHub Actions:
   - Una sola llamada a la API por ejecucion.
   - Sin reintentos internos del SDK (NoneRetryStrategy).
   - Rota entre los ADs de Phoenix segun el numero de ejecucion.
-  - Si ya existe la instancia, no lanza otra.
+  - Si ya existe la instancia, no lanza otra y avisa al workflow.
 """
 
 import base64
@@ -18,6 +18,8 @@ import sys
 import oci
 
 TENANCY = os.environ["OCI_TENANCY_OCID"]
+# Si la VCN esta en un compartimento hijo, definir OCI_COMPARTMENT_OCID.
+COMPARTMENT = os.environ.get("OCI_COMPARTMENT_OCID", TENANCY)
 REGION = os.environ.get("OCI_REGION", "us-phoenix-1")
 SUBNET = os.environ["OCI_SUBNET_OCID"]
 IMAGE = os.environ["OCI_IMAGE_OCID"]
@@ -79,7 +81,7 @@ def main():
 
     try:
         instances = compute.list_instances(
-            compartment_id=TENANCY, display_name=NAME
+            compartment_id=COMPARTMENT, display_name=NAME
         ).data
     except oci.exceptions.ServiceError as exc:
         return fail("No pude listar instancias: %s %s" % (exc.status, exc.message))
@@ -95,6 +97,8 @@ def main():
             "Ya existe `%s`: `%s` en estado **%s**. No se lanza otra."
             % (NAME, inst.id, inst.lifecycle_state)
         )
+        # Evita que el workflow siga encadenando ejecuciones infinitamente.
+        output("exists", "true")
         return 0
 
     run_number = int(os.environ.get("GITHUB_RUN_NUMBER", "0"))
@@ -102,7 +106,7 @@ def main():
 
     details = oci.core.models.LaunchInstanceDetails(
         availability_domain=ad,
-        compartment_id=TENANCY,
+        compartment_id=COMPARTMENT,
         display_name=NAME,
         shape="VM.Standard.A1.Flex",
         shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
@@ -132,7 +136,7 @@ def main():
             return 0
         if exc.status == 429 or "toomanyrequests" in low:
             print("RATE_LIMITED %s" % ad)
-            summary("Rate limit (429) en `%s`. El workflow espera al siguiente ciclo." % ad)
+            summary("Rate limit (429) en `%s`. Siguiente ciclo." % ad)
             return 0
         if "limitexceeded" in low or "quota" in low:
             return fail("Limite de cuota: " + text)
