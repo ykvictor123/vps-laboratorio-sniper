@@ -4,11 +4,19 @@
 Un unico intento de lanzamiento para vps-laboratorio (VM.Standard.A1.Flex).
 
 Pensado para GitHub Actions:
-  - Una sola llamada a la API por ejecucion.
-  - Sin reintentos internos del SDK (NoneRetryStrategy).
+  - Una sola llamada de creacion por ejecucion (el ritmo lo marca el workflow).
+  - Sin reintentos internos del SDK (NoneRetryStrategy): un "Out of host
+    capacity" o un 429 vuelven de inmediato y el workflow decide que hacer.
   - Rota AD y tamano segun el numero de ejecucion:
     2 OCPU/12 GB en AD-1, AD-2, AD-3 y luego 1 OCPU/6 GB en AD-1, AD-2, AD-3.
   - Si ya existe la instancia, no lanza otra y avisa al workflow.
+
+Marcadores que imprime (los usa el workflow con grep):
+  INSTANCE_EXISTS  ya hay una instancia con ese nombre
+  SIN_CAPACIDAD    OCI no tiene hueco libre en ese AD (500 InternalError)
+  RATE_LIMITED     429 TooManyRequests (throttling de OCI, no es un fallo)
+  TRANSIENT        5xx o error de red: se puede reintentar mas tarde
+  ACEPTADA         instancia creada
 """
 
 import base64
@@ -32,8 +40,6 @@ SHAPES = [
     tuple(float(v) for v in item.split(":"))
     for item in os.environ.get("OCI_SHAPES", "2:12,1:6").split(",") if item.strip()
 ]
-OCPUS = float(os.environ.get("OCPUS", "2"))
-MEMORY = float(os.environ.get("MEMORY_GB", "12"))
 
 
 def summary(text):
@@ -66,6 +72,21 @@ def write_key():
     return path
 
 
+def request_id(exc):
+    try:
+        return (exc.headers or {}).get("opc-request-id", "")
+    except Exception:
+        return ""
+
+
+def log_service_error(exc):
+    """Deja en el log el error tal cual lo manda OCI (para poder diagnosticar)."""
+    print(
+        "ERROR_OCI status=%s code=%s opc-request-id=%s message=%s"
+        % (exc.status, exc.code, request_id(exc), exc.message)
+    )
+
+
 def main():
     cfg = {
         "user": os.environ["OCI_USER_OCID"],
@@ -83,7 +104,8 @@ def main():
     with open("infra/cloud-init.yaml", "rb") as fh:
         user_data = base64.b64encode(fh.read()).decode("ascii")
 
-    # Sin reintentos: un 500 "Out of host capacity" debe volver de inmediato.
+    # Sin reintentos propios del SDK: el ritmo y el backoff los controla el
+    # workflow, que ve cada respuesta y puede parar el ciclo entero.
     compute = oci.core.ComputeClient(cfg, retry_strategy=oci.retry.NoneRetryStrategy())
 
     try:
@@ -91,7 +113,20 @@ def main():
             compartment_id=COMPARTMENT, display_name=NAME
         ).data
     except oci.exceptions.ServiceError as exc:
+        log_service_error(exc)
+        if exc.status == 429 or "toomanyrequests" in (exc.code or "").lower():
+            print("RATE_LIMITED list status=429")
+            summary("Rate limit (429) al listar instancias. Siguiente ciclo.")
+            return 0
+        if exc.status >= 500:
+            print("TRANSIENT list status=%s" % exc.status)
+            summary("OCI devolvio %s al listar instancias. Siguiente ciclo." % exc.status)
+            return 0
         return fail("No pude listar instancias: %s %s" % (exc.status, exc.message))
+    except oci.exceptions.RequestException as exc:
+        print("TRANSIENT red: %s" % exc)
+        summary("Error de red hablando con OCI. Siguiente ciclo.")
+        return 0
 
     alive = [
         i for i in instances
@@ -139,20 +174,29 @@ def main():
     try:
         instance = compute.launch_instance(details).data
     except oci.exceptions.ServiceError as exc:
-        text = "%s %s: %s" % (exc.status, exc.code, exc.message)
-        low = text.lower()
+        log_service_error(exc)
+        low = ("%s %s" % (exc.code or "", exc.message or "")).lower()
         if "out of host capacity" in low or "outofhostcapacity" in low:
             print("SIN_CAPACIDAD %s" % ad)
             summary("Sin capacidad en `%s` con %s OCPU / %s GB (run %s). Siguiente ciclo."
                     % (ad, selected_ocpus, selected_memory, run_number))
             return 0
         if exc.status == 429 or "toomanyrequests" in low:
-            print("RATE_LIMITED %s" % ad)
-            summary("Rate limit (429) en `%s`. Siguiente ciclo." % ad)
+            print("RATE_LIMITED %s status=429" % ad)
+            summary("Rate limit (429) en `%s`. Siguiente ciclo con mas espera." % ad)
+            return 0
+        if exc.status >= 500:
+            print("TRANSIENT %s status=%s" % (ad, exc.status))
+            summary("OCI devolvio %s en `%s`. Siguiente ciclo." % (exc.status, ad))
             return 0
         if "limitexceeded" in low or "quota" in low:
-            return fail("Limite de cuota: " + text)
-        return fail("Fallo el lanzamiento: " + text)
+            return fail("Limite de cuota: " + str(exc.message))
+        return fail("Fallo el lanzamiento: %s %s %s"
+                    % (exc.status, exc.code, exc.message))
+    except oci.exceptions.RequestException as exc:
+        print("TRANSIENT red: %s" % exc)
+        summary("Error de red hablando con OCI. Siguiente ciclo.")
+        return 0
 
     # OCI puede redondear la memoria en Always Free; guardamos lo que se creo.
     shape_cfg = instance.shape_config
