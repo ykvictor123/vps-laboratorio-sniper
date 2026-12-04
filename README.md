@@ -46,7 +46,7 @@ Opcional: `OCI_COMPARTMENT_OCID` si la VCN/subred están en un compartimento hij
 - Los secretos no se exponen a forks ni a pull requests externos.
 - El repositorio es público: código, OCIDs de subred/imagen y nombres son visibles; las credenciales no.
 - `cloud-init` permite SSH desde cualquier IP (`22/tcp`), sin contraseña, con clave pública, `fail2ban` y `PermitRootLogin no`.
-- Si prefieres restringir el acceso, cambia la regla de `ufw` en `infra/cloud-init.yaml` ** antes** de crear la instancia.
+- Si prefieres restringir el acceso, cambia la regla de `ufw` en `infra/cloud-init.yaml` **antes** de crear la instancia.
 
 ## Después de crear la instancia
 
