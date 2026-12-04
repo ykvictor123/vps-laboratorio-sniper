@@ -1,13 +1,18 @@
 name: sniper-a1
 
-# Dos vías de disparo, con el mismo objetivo:
-#   - schedule (cada 15 min): red de seguridad. Aunque falle el encadenamiento,
-#     el sniper sigue intentando.
-#   - workflow_dispatch: cada ejecución prueba los 6 intentos (3 AD x 2 tamaños).
-#     Si no se creó la instancia, encadena la siguiente tras ~4 min.
-#     encadena la siguiente tras ~4 min (20 s si el input test=true).
-# Las ejecuciones del schedule no se encadenan, para no duplicar intentos.
+# Un solo objetivo: crear vps-laboratorio (VM.Standard.A1.Flex, 2 OCPU / 12 GB
+# o 1 OCPU / 6 GB) mientras haya capacidad en us-phoenix-1.
+#
+# Dos vias de disparo, con el mismo trabajo:
+#   - workflow_dispatch: cada ejecucion hace OCI_ATTEMPTS intentos y, si no hay
+#     suerte, encadena la siguiente tras el enfriamiento.
+#   - schedule (cada 15 min): red de seguridad si el encadenado se rompe.
 # `concurrency` garantiza que nunca haya dos intentos a la vez.
+#
+# Ritmo: OCI solo acepta ~3 LaunchInstance por ventana de ~5 min; el cuarto
+# devuelve 429 TooManyRequests. Por eso cada ciclo hace 3 intentos (uno por AD)
+# sin rafagas y espera ~5 min antes del siguiente ciclo: asi no se gasta ni una
+# peticion en un 429 ni se alarga la penalizacion de OCI.
 
 on:
   schedule:
@@ -16,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: "Prueba rápida: encadenar la siguiente ejecución en 20 s"
+        description: "Prueba: encadenar la siguiente ejecucion en 20 s"
         type: boolean
         required: false
         default: false
@@ -30,10 +35,17 @@ concurrency:
   group: sniper-a1
   cancel-in-progress: false
 
+env:
+  OCI_ATTEMPTS: "3"
+  OCI_SPACING: "0"
+  COOLDOWN_OK: "270"
+  COOLDOWN_429: "600"
+  COOLDOWN_DURO: "900"
+
 jobs:
   intento:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
 
     env:
       OCI_REGION: us-phoenix-1
@@ -41,24 +53,22 @@ jobs:
       OCI_IMAGE_OCID: ocid1.image.oc1.phx.aaaaaaaazaq7x2lteh65i4y7mrffrx5j6njzukbzrqkpijhcngv7xaqsu3oq
       OCI_ADS: "BnEk:PHX-AD-1,BnEk:PHX-AD-2,BnEk:PHX-AD-3"
       INSTANCE_NAME: vps-laboratorio
-      OCPUS: "2"
-      MEMORY_GB: "12"
       # 2 OCPU/12 GB en AD-1/2/3 y luego 1 OCPU/6 GB en AD-1/2/3.
       OCI_SHAPES: "2:12,1:6"
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Instalar SDK de OCI
         run: pip install --disable-pip-version-check "oci==2.193.0"
 
-      - name: Seis intentos (todos los AD y ambos tamaños)
+      - name: Intentos (un AD por intento)
         id: launch
         env:
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -67,27 +77,55 @@ jobs:
           OCI_API_KEY_B64: ${{ secrets.OCI_API_KEY_B64 }}
           OCI_KEY_PASSPHRASE: ${{ secrets.OCI_KEY_PASSPHRASE }}
         run: |
+          set -o pipefail
           BASE="${GITHUB_RUN_NUMBER}"
-          for i in 1 2 3 4 5 6; do
+          COOLDOWN="${COOLDOWN_OK}"
+          DURO=0
+
+          for i in $(seq 1 "${OCI_ATTEMPTS}"); do
             RN=$((BASE + i))
-            echo "=== intento $i / 6 (numero $RN) ==="
-            GITHUB_RUN_NUMBER="$RN" python scripts/sniper.py 2>&1 | tee "intento_${i}.log"
+            echo "=== intento ${i} / ${OCI_ATTEMPTS} (numero ${RN}) ==="
+
+            # tee guarda el log del intento, pero con pipefail el codigo de
+            # salida del script no se pierde.
+            if ! GITHUB_RUN_NUMBER="$RN" python scripts/sniper.py 2>&1 | tee "intento_${i}.log"; then
+              echo "Fallo duro en el intento ${i}: corto el ciclo."
+              COOLDOWN="${COOLDOWN_DURO}"
+              DURO=1
+              break
+            fi
+
             if grep -qE 'ACEPTADA|INSTANCE_EXISTS' "intento_${i}.log"; then
               echo "Objetivo conseguido, corto el ciclo."
               break
             fi
+
             if grep -q 'RATE_LIMITED' "intento_${i}.log"; then
-              echo "429 delante, espero 30 s antes del siguiente intento."
-              sleep 30
+              echo "429 en el intento ${i}: corto el ciclo y dejo enfriar OCI ${COOLDOWN_429} s."
+              COOLDOWN="${COOLDOWN_429}"
+              break
+            fi
+
+            if [ "$i" -lt "${OCI_ATTEMPTS}" ] && [ "${OCI_SPACING}" -gt 0 ]; then
+              D=$((OCI_SPACING + RANDOM % 15))
+              echo "Espero ${D} s antes del siguiente intento."
+              sleep "$D"
             fi
           done
+
+          echo "cooldown=${COOLDOWN}" >> "$GITHUB_OUTPUT"
           if [ -f instance.json ]; then
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
 
+          if [ "${DURO}" = "1" ]; then
+            echo "::error::Fallo duro (cuota, permisos o bug). Revisar el log del intento."
+            exit 1
+          fi
+
       - name: Guardar resultado
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: instance
           path: |
@@ -130,8 +168,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TEST_MODE: ${{ inputs.test }}
+          COOLDOWN: ${{ steps.launch.outputs.cooldown }}
         run: |
-          if [ "$TEST_MODE" = "true" ]; then SLEEP=20; else SLEEP=240; fi
-          echo "Encadenando siguiente ejecucion en $SLEEP s"
+          SLEEP="${COOLDOWN:-${COOLDOWN_OK}}"
+          if [ "$TEST_MODE" = "true" ]; then SLEEP=20; fi
+          # Jitter para no caer siempre en el mismo segundo y no chocar con el cron.
+          SLEEP=$((SLEEP + RANDOM % 45))
+          echo "Encadenando siguiente ejecucion en ${SLEEP} s"
           sleep "$SLEEP"
           gh workflow run sniper.yml --ref main -F test=false
