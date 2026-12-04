@@ -1,14 +1,21 @@
 name: sniper-a1
 
-# El evento schedule no crea ejecuciones de forma fiable.
-# Cada ejecucion hace un bucle de intentos y al terminar dispara la siguiente
-# con workflow_dispatch, que SI funciona segun la documentacion de GitHub.
+# Dos vías de disparo, con el mismo objetivo:
+#   - schedule (cada 15 min): red de seguridad. Aunque falle el encadenamiento,
+#     el sniper sigue intentando.
+#   - workflow_dispatch: un intento por ejecución. Si no se creó la instancia,
+#     encadena la siguiente tras ~4 min (20 s si el input test=true).
+# Las ejecuciones del schedule no se encadenan, para no duplicar intentos.
+# `concurrency` garantiza que nunca haya dos intentos a la vez.
 
 on:
+  schedule:
+    # Minutos 2, 17, 32 y 47 para evitar los minutos congestionados de GitHub.
+    - cron: "2,17,32,47 * * * *"
   workflow_dispatch:
     inputs:
       test:
-        description: "Prueba rapida: 2 intentos y encadena la siguiente ejecucion"
+        description: "Prueba rápida: encadenar la siguiente ejecución en 20 s"
         type: boolean
         required: false
         default: false
@@ -16,6 +23,7 @@ on:
 permissions:
   contents: read
   actions: write
+  issues: write
 
 concurrency:
   group: sniper-a1
@@ -24,7 +32,7 @@ concurrency:
 jobs:
   intento:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 12
 
     env:
       OCI_REGION: us-phoenix-1
@@ -47,7 +55,7 @@ jobs:
       - name: Instalar SDK de OCI
         run: pip install --disable-pip-version-check "oci==2.193.0"
 
-      - name: Reintentos
+      - name: Un intento de lanzamiento
         id: launch
         env:
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -55,49 +63,52 @@ jobs:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_API_KEY_B64: ${{ secrets.OCI_API_KEY_B64 }}
           OCI_KEY_PASSPHRASE: ${{ secrets.OCI_KEY_PASSPHRASE }}
-          TEST_MODE: ${{ inputs.test }}
-        run: |
-          if [ "$TEST_MODE" = "true" ]; then
-            MAX=2; SLEEP=20; COOLDOWN=20
-          else
-            MAX=60; SLEEP=300; COOLDOWN=1800
-          fi
-          BASE="${GITHUB_RUN_NUMBER}"
-          for i in $(seq 1 "$MAX"); do
-            RN=$((BASE + i))
-            echo "=== intento $i / $MAX (numero $RN) ==="
-            GITHUB_RUN_NUMBER="$RN" python scripts/sniper.py 2>&1 | tee "intento_${i}.log"
-            if grep -q 'RATE_LIMITED' "intento_${i}.log"; then
-              echo "429: esperando $COOLDOWN s"
-              sleep "$COOLDOWN"
-            else
-              sleep "$SLEEP"
-            fi
-          done
-          if [ -f instance.json ]; then
-            echo "created=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: python scripts/sniper.py
 
       - name: Guardar resultado
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: instance
-          path: |
-            instance.json
-            intento_*.log
+          path: instance.json
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Desactivar el sniper
+      - name: Avisar de la creación
         if: steps.launch.outputs.created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > /tmp/aviso.md <<EOF
+          ### vps-laboratorio creada
+
+          - OCID: ${{ steps.launch.outputs.instance_id }}
+          - IP publica: ${{ steps.launch.outputs.public_ip }}
+          - Ejecucion: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          El workflow ya se ha desactivado. Continua con HANDOFF.md.
+          EOF
+          gh issue create --title "vps-laboratorio creada" --body-file /tmp/aviso.md
+
+      - name: Desactivar el sniper
+        if: steps.launch.outputs.created == 'true' || steps.launch.outputs.exists == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable sniper.yml
 
       - name: Encadenar siguiente ejecución
-        if: always() && steps.launch.outputs.created != 'true'
+        if: >-
+          always()
+          && github.event_name == 'workflow_dispatch'
+          && steps.launch.outputs.created != 'true'
+          && steps.launch.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh workflow run sniper.yml --ref main -F test=false
+          TEST_MODE: ${{ inputs.test }}
+        run: |
+          if [ "$TEST_MODE" = "true" ]; then SLEEP=20; else SLEEP=240; fi
+          echo "Encadenando siguiente ejecucion en $SLEEP s"
+          sleep "$SLEEP"
+          gh workflow run sniper.yml --ref main -F test=false
