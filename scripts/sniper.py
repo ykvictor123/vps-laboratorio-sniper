@@ -6,7 +6,8 @@ Un unico intento de lanzamiento para vps-laboratorio (VM.Standard.A1.Flex).
 Pensado para GitHub Actions:
   - Una sola llamada a la API por ejecucion.
   - Sin reintentos internos del SDK (NoneRetryStrategy).
-  - Rota entre los ADs de Phoenix segun el numero de ejecucion.
+  - Rota AD y tamano segun el numero de ejecucion:
+    2 OCPU/12 GB en AD-1, AD-2, AD-3 y luego 1 OCPU/6 GB en AD-1, AD-2, AD-3.
   - Si ya existe la instancia, no lanza otra y avisa al workflow.
 """
 
@@ -25,6 +26,12 @@ SUBNET = os.environ["OCI_SUBNET_OCID"]
 IMAGE = os.environ["OCI_IMAGE_OCID"]
 ADS = [a.strip() for a in os.environ["OCI_ADS"].split(",") if a.strip()]
 NAME = os.environ.get("INSTANCE_NAME", "vps-laboratorio")
+# Planes a probar, en este orden. En Always Free la memoria se fija en 6 GB/OCPU,
+# asi que 1:8 se redondearia a 1:6.
+SHAPES = [
+    tuple(float(v) for v in item.split(":"))
+    for item in os.environ.get("OCI_SHAPES", "2:12,1:6").split(",") if item.strip()
+]
 OCPUS = float(os.environ.get("OCPUS", "2"))
 MEMORY = float(os.environ.get("MEMORY_GB", "12"))
 
@@ -102,7 +109,10 @@ def main():
         return 0
 
     run_number = int(os.environ.get("GITHUB_RUN_NUMBER", "0"))
-    ad = ADS[run_number % len(ADS)]
+    # Ciclo: primero las combinaciones grandes en los 3 AD, luego las pequenas.
+    slot = run_number % (len(ADS) * len(SHAPES))
+    ad = ADS[slot % len(ADS)]
+    selected_ocpus, selected_memory = SHAPES[slot // len(ADS)]
 
     details = oci.core.models.LaunchInstanceDetails(
         availability_domain=ad,
@@ -110,7 +120,7 @@ def main():
         display_name=NAME,
         shape="VM.Standard.A1.Flex",
         shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
-            ocpus=OCPUS, memory_in_gbs=MEMORY
+            ocpus=selected_ocpus, memory_in_gbs=selected_memory
         ),
         source_details=oci.core.models.InstanceSourceViaImageDetails(
             source_type="image", image_id=IMAGE
@@ -124,7 +134,8 @@ def main():
         metadata={"ssh_authorized_keys": ssh_key, "user_data": user_data},
     )
 
-    print("INTENTO ad=%s run=%s" % (ad, run_number))
+    print("INTENTO ad=%s ocpus=%s mem=%s run=%s"
+          % (ad, selected_ocpus, selected_memory, run_number))
     try:
         instance = compute.launch_instance(details).data
     except oci.exceptions.ServiceError as exc:
@@ -132,7 +143,8 @@ def main():
         low = text.lower()
         if "out of host capacity" in low or "outofhostcapacity" in low:
             print("SIN_CAPACIDAD %s" % ad)
-            summary("Sin capacidad en `%s` (run %s). Siguiente ciclo." % (ad, run_number))
+            summary("Sin capacidad en `%s` con %s OCPU / %s GB (run %s). Siguiente ciclo."
+                    % (ad, selected_ocpus, selected_memory, run_number))
             return 0
         if exc.status == 429 or "toomanyrequests" in low:
             print("RATE_LIMITED %s" % ad)
@@ -142,7 +154,12 @@ def main():
             return fail("Limite de cuota: " + text)
         return fail("Fallo el lanzamiento: " + text)
 
-    print("ACEPTADA %s estado=%s" % (instance.id, instance.lifecycle_state))
+    # OCI puede redondear la memoria en Always Free; guardamos lo que se creo.
+    shape_cfg = instance.shape_config
+    actual_ocpus = float(getattr(shape_cfg, "ocpus", selected_ocpus))
+    actual_memory = float(getattr(shape_cfg, "memory_in_gbs", selected_memory))
+    print("ACEPTADA %s estado=%s forma=%s OCPU / %s GB"
+          % (instance.id, instance.lifecycle_state, actual_ocpus, actual_memory))
     summary(
         "**Instancia creada:** `%s` en `%s`. Esperando estado RUNNING..."
         % (instance.id, ad)
@@ -180,8 +197,8 @@ def main():
         "instance_id": instance.id,
         "availability_domain": ad,
         "shape": "VM.Standard.A1.Flex",
-        "ocpus": OCPUS,
-        "memory_gb": MEMORY,
+        "ocpus": actual_ocpus,
+        "memory_gb": actual_memory,
         "public_ip": public_ip,
         "private_ip": private_ip,
         "state": "RUNNING",
@@ -193,6 +210,7 @@ def main():
     output("created", "true")
     output("instance_id", instance.id)
     output("public_ip", public_ip or "")
+    output("shape", "%s OCPU / %s GB" % (actual_ocpus, actual_memory))
     summary(
         "\n".join(
             [
@@ -200,6 +218,7 @@ def main():
                 "",
                 "- **OCID:** `%s`" % instance.id,
                 "- **AD:** `%s`" % ad,
+                "- **Forma:** `VM.Standard.A1.Flex` con %s OCPU / %s GB" % (actual_ocpus, actual_memory),
                 "- **IP publica:** `%s`" % public_ip,
                 "- **IP privada:** `%s`" % private_ip,
                 "",
