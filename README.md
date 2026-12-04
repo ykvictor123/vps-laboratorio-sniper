@@ -1,6 +1,6 @@
 # sniper-a1
 
-Reintenta la creación de **`vps-laboratorio`** — `VM.Standard.A1.Flex`, 2 OCPU / 12 GB, Ubuntu 24.04 ARM64 — en Oracle Cloud `us-phoenix-1` mientras la región no tenga capacidad A1.
+Reintenta la creación de **`vps-laboratorio`** — `VM.Standard.A1.Flex` (2 OCPU / 12 GB o, como último recurso, 1 OCPU / 6 GB), Ubuntu 24.04 ARM64 — en Oracle Cloud `us-phoenix-1` mientras la región no tenga capacidad A1.
 
 Este repositorio solo existe para el reintento. La infraestructura real (VCN, subred, reglas, Terraform) vive en el PC.
 
@@ -11,7 +11,9 @@ Este repositorio solo existe para el reintento. La infraestructura real (VCN, su
   - `schedule`: cron `2,17,32,47 * * * *` (cada 15 min). Es la red de seguridad; GitHub puede retrasar el disparo unos minutos.
   - `workflow_dispatch`: manual o encadenado. Si no se creó la instancia, la propia ejecución lanza la siguiente tras **~4 min** (20 s si se usa el input `test=true`).
 - Las ejecuciones disparadas por `schedule` **no se encadenan**, para no duplicar intentos. `concurrency` garantiza que nunca haya dos intentos simultáneos.
-- Cada intento rota `AD-1 → AD-2 → AD-3` según el número de ejecución.
+- El plan rota **2 OCPU / 12 GB en AD-1, AD-2 y AD-3**, y después **1 OCPU / 6 GB en AD-1, AD-2 y AD-3**. Repite el ciclo hasta que se cree la instancia.
+- En Always Free la memoria se fija en 6 GB por OCPU: un 1 OCPU / 8 GB se redondearía a 1 / 6 GB, por eso se usa 6 GB.
+- Si se crea con 1 / 6 GB, el `instance.json` y el issue indican la forma real; en `HANDOFF.md` está cómo verificarla y qué hacer si quieres 2 / 12 GB.
 - El SDK de OCI se usa con `NoneRetryStrategy`: un `Out of host capacity` vuelve de inmediato y no agota reintentos internos.
 - Si ya existe `vps-laboratorio`, no se lanza otra: se avisa al workflow y el sniper se desactiva.
 - `Out of host capacity` y `429 Too many requests` se consideran resultados normales: la ejecución termina en verde y espera al siguiente ciclo.
