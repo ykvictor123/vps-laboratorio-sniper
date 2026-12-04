@@ -6,17 +6,19 @@ Este repositorio solo existe para el reintento. La infraestructura real (VCN, su
 
 ## Cómo funciona
 
-- `GitHub Actions` ejecuta `scripts/sniper.py` **6 veces por ciclo**: los 6 intentos del plan (2/12 y 1/6 en cada AD). Si alguno crea la instancia, el ciclo se corta enseguida.
+- `GitHub Actions` ejecuta `scripts/sniper.py` **3 veces por ciclo**, una por dominio de disponibilidad y en rafaga. OCI solo acepta ~3 `LaunchInstance` cada 5 minutos; pedir mas seguido devuelve `429 TooManyRequests` y alarga la penalizacion. Si alguno crea la instancia, el ciclo se corta enseguida.
 - Hay **dos vías de disparo**:
   - `schedule`: cron `2,17,32,47 * * * *` (cada 15 min). Es la red de seguridad; GitHub puede retrasar el disparo unos minutos.
-  - `workflow_dispatch`: manual o encadenado. Si no se creó la instancia, la propia ejecución lanza la siguiente tras **~4 min** (20 s si se usa el input `test=true`).
+  - `workflow_dispatch`: manual o encadenado. Si no se creó la instancia, la propia ejecución lanza la siguiente tras **~5 min** mas 0-45 s de jitter (20 s si se usa el input `test=true`), que es lo que tarda OCI en reponer el cupo de lanzamientos.
 - Las ejecuciones disparadas por `schedule` **no se encadenan**, para no duplicar intentos. `concurrency` garantiza que nunca haya dos intentos simultáneos.
 - El plan rota **2 OCPU / 12 GB en AD-1, AD-2 y AD-3**, y después **1 OCPU / 6 GB en AD-1, AD-2 y AD-3**. Repite el ciclo hasta que se cree la instancia.
 - En Always Free la memoria se fija en 6 GB por OCPU: un 1 OCPU / 8 GB se redondearía a 1 / 6 GB, por eso se usa 6 GB.
 - Si se crea con 1 / 6 GB, el `instance.json` y el issue indican la forma real; en `HANDOFF.md` está cómo verificarla y qué hacer si quieres 2 / 12 GB.
 - El SDK de OCI se usa con `NoneRetryStrategy`: un `Out of host capacity` vuelve de inmediato y no agota reintentos internos.
 - Si ya existe `vps-laboratorio`, no se lanza otra: se avisa al workflow y el sniper se desactiva.
-- `Out of host capacity` y `429 Too many requests` se consideran resultados normales: la ejecución termina en verde y espera al siguiente ciclo.
+- `Out of host capacity` es el resultado normal: la ejecucion termina en verde y espera al siguiente ciclo.
+- Un `429 TooManyRequests` corta el ciclo y deja enfriar 10 min en vez de insistir, porque insistir alarga la penalizacion de OCI.
+- Un fallo duro (cuota, permisos, bug del script) ahora si marca la ejecucion en rojo y deja 15 min de enfriamiento.
 - Si se crea la instancia: se espera a `RUNNING` (máx. 7 min), se publican IP/OCID en el resumen, se genera el artefacto `instance.json`, se abre un **issue** de aviso y se desactiva el workflow.
 
 > **Importante:** un run en verde **no** significa que se creó la instancia. Para saberlo, mira el issue `vps-laboratorio creada`, el resumen del job o el artefacto `instance`.
