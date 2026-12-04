@@ -13,7 +13,7 @@ Checklist para ejecutar en el PC **después** de que el sniper cree la instancia
 `instance.json` trae `ocpus` y `memory_gb` **reales** (OCI puede redondear la memoria en Always Free).
 
 - Si es **2 OCPU / 12 GB**: es la forma prevista, sigue al paso 2.
-- Si es **1 OCPU / 6 GB**: la instancia es Always Free y es总 válida para usar. Si necesitas 2 / 12 GB, cambia la forma desde la consola (*Compute → Instances → More actions → Change shape*) o en Terraform. Ten en cuenta que en Always Free ese cambio puede no ser posible por cuota/capacidad; si falla, termina la instancia y deja que el sniper vuelva a intentar la forma grande cuando haya capacidad.
+- Si es **1 OCPU / 6 GB**: la instancia es Always Free y es válida para usar. Si necesitas 2 / 12 GB, cambia la forma desde la consola (*Compute → Instances → More actions → Change shape*) o en Terraform. Ten en cuenta que en Always Free ese cambio puede no ser posible por cuota/capacidad; si falla, termina la instancia y deja que el sniper vuelva a intentar la forma grande cuando haya capacidad.
 
 ## 2. Primer SSH
 
