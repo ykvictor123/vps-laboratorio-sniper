@@ -10,7 +10,7 @@ Este repositorio solo existe para el reintento. La infraestructura real (VCN, su
 - Hay **dos vías de disparo**:
   - `schedule`: cron `2,17,32,47 * * * *` (cada 15 min). Es la red de seguridad; GitHub puede retrasar el disparo unos minutos.
   - `workflow_dispatch`: manual o encadenado. Si no se creó la instancia, la propia ejecución lanza la siguiente tras **~5 min** más 0-45 s de jitter (20 s si se usa el input `test=true`), que es lo que tarda OCI en reponer el cupo de lanzamientos.
-- Las ejecuciones disparadas por `schedule` **no se encadenan**, para no duplicar intentos. `concurrency` garantiza que nunca haya dos intentos simultáneos.
+- Las ejecuciones del `schedule` **también encadenan** la siguiente: si un run muere por un fallo de infraestructura de GitHub, el siguiente disparo programado revive la cadena. `concurrency` garantiza que nunca haya dos intentos simultáneos.
 - El plan rota **2 OCPU / 12 GB en AD-1, AD-2 y AD-3**, y después **1 OCPU / 6 GB en AD-1, AD-2 y AD-3**. Repite el ciclo hasta que se cree la instancia.
 - En Always Free la memoria se fija en 6 GB por OCPU: un 1 OCPU / 8 GB se redondearía a 1 / 6 GB, por eso se usa 6 GB.
 - Si se crea con 1 / 6 GB, el `instance.json` y el issue indican la forma real; en `HANDOFF.md` está cómo verificarla y qué hacer si quieres 2 / 12 GB.
