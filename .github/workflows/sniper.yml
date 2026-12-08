@@ -6,7 +6,8 @@ name: sniper-a1
 # Dos vias de disparo, con el mismo trabajo:
 #   - workflow_dispatch: cada ejecucion hace OCI_ATTEMPTS intentos y, si no hay
 #     suerte, encadena la siguiente tras el enfriamiento.
-#   - schedule (cada 15 min): red de seguridad si el encadenado se rompe.
+#   - schedule (cada 15 min): red de seguridad. Tambien encadena, para que un
+#     fallo de infraestructura no deje el sniper parado.
 # `concurrency` garantiza que nunca haya dos intentos a la vez.
 #
 # Ritmo: OCI solo acepta ~3 LaunchInstance por ventana de ~5 min; el cuarto
@@ -149,7 +150,6 @@ jobs:
       - name: Encadenar siguiente ejecución
         if: >-
           always()
-          && github.event_name == 'workflow_dispatch'
           && steps.launch.outputs.created != 'true'
           && steps.launch.outputs.exists != 'true'
         env:
