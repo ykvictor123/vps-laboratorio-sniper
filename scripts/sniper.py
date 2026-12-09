@@ -7,8 +7,7 @@ Pensado para GitHub Actions:
   - Una sola llamada de creacion por ejecucion (el ritmo lo marca el workflow).
   - Sin reintentos internos del SDK (NoneRetryStrategy): un "Out of host
     capacity" o un 429 vuelven de inmediato y el workflow decide que hacer.
-  - Rota AD y tamano segun el numero de ejecucion:
-    2 OCPU/12 GB en AD-1, AD-2, AD-3 y luego 1 OCPU/6 GB en AD-1, AD-2, AD-3.
+  - Rota el AD segun el numero de ejecucion, siempre con 2 OCPU / 12 GB.
   - Si ya existe la instancia, no lanza otra y avisa al workflow.
 
 Marcadores que imprime (los usa el workflow con grep):
@@ -34,8 +33,7 @@ SUBNET = os.environ["OCI_SUBNET_OCID"]
 IMAGE = os.environ["OCI_IMAGE_OCID"]
 ADS = [a.strip() for a in os.environ["OCI_ADS"].split(",") if a.strip()]
 NAME = os.environ.get("INSTANCE_NAME", "vps-laboratorio")
-# Planes a probar, en este orden. En Always Free la memoria se fija en 6 GB/OCPU,
-# asi que 1:8 se redondearia a 1:6.
+# Unico plan permitido: 2 OCPU / 12 GB ( memoria fija de 6 GB por OCPU ).
 SHAPES = [
     tuple(float(v) for v in item.split(":"))
     for item in os.environ.get("OCI_SHAPES", "2:12").split(",") if item.strip()
