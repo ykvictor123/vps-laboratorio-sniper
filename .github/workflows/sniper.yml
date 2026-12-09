@@ -54,10 +54,9 @@ jobs:
       OCI_IMAGE_OCID: ocid1.image.oc1.phx.aaaaaaaazaq7x2lteh65i4y7mrffrx5j6njzukbzrqkpijhcngv7xaqsu3oq
       OCI_ADS: "BnEk:PHX-AD-1,BnEk:PHX-AD-2,BnEk:PHX-AD-3"
       INSTANCE_NAME: vps-laboratorio
-      # Seis combinaciones: 2 OCPU/12 GB y 1 OCPU/6 GB en los 3 ADs.
-      # Ojo: subir un 1/6 a 2/12 despues no esta garantizado (resize tambien
-      # necesita capacidad). Si se crea el 1/6, evaluar antes de agrandarlo.
-      OCI_SHAPES: "2:12,1:6"
+      # Solo la forma acordada: 2 OCPU / 12 GB en los 3 ADs. No se usa 1/6:
+      # agrandarla despues no esta garantizado (el resize tambien pide capacidad).
+      OCI_SHAPES: "2:12"
 
     steps:
       - name: Checkout
