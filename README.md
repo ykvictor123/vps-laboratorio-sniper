@@ -1,6 +1,6 @@
 # sniper-a1
 
-Reintenta la creación de **`vps-laboratorio`** — `VM.Standard.A1.Flex` (2 OCPU / 12 GB o, como último recurso, 1 OCPU / 6 GB), Ubuntu 24.04 ARM64 — en Oracle Cloud `us-phoenix-1` mientras la región no tenga capacidad A1.
+Reintenta la creación de **`vps-laboratorio`** — `VM.Standard.A1.Flex` (2 OCPU / 12 GB), Ubuntu 24.04 ARM64 — en Oracle Cloud `us-phoenix-1` mientras la región no tenga capacidad A1.
 
 Este repositorio solo existe para el reintento. La infraestructura real (VCN, subred, reglas, Terraform) vive en el PC.
 
@@ -11,9 +11,7 @@ Este repositorio solo existe para el reintento. La infraestructura real (VCN, su
   - `schedule`: cron `2,17,32,47 * * * *` (cada 15 min). Es la red de seguridad; GitHub puede retrasar el disparo unos minutos.
   - `workflow_dispatch`: manual o encadenado. Si no se creó la instancia, la propia ejecución lanza la siguiente tras **~5 min** más 0-45 s de jitter (20 s si se usa el input `test=true`), que es lo que tarda OCI en reponer el cupo de lanzamientos.
 - Las ejecuciones del `schedule` **también encadenan** la siguiente: si un run muere por un fallo de infraestructura de GitHub, el siguiente disparo programado revive la cadena. `concurrency` garantiza que nunca haya dos intentos simultáneos.
-- El plan rota **2 OCPU / 12 GB en AD-1, AD-2 y AD-3**, y después **1 OCPU / 6 GB en AD-1, AD-2 y AD-3**. Repite el ciclo hasta que se cree la instancia.
-- En Always Free la memoria se fija en 6 GB por OCPU: un 1 OCPU / 8 GB se redondearía a 1 / 6 GB, por eso se usa 6 GB.
-- Si se crea con 1 / 6 GB, el `instance.json` y el issue indican la forma real; en `HANDOFF.md` está cómo verificarla y qué hacer si quieres 2 / 12 GB.
+- El plan intenta solo **2 OCPU / 12 GB**, rotando AD-1, AD-2 y AD-3. No se intenta 1 OCPU / 6 GB: nada garantiza que se pueda agrandar después, porque cambiar la forma también exige capacidad y puede dejar la instancia detenida.
 - El SDK de OCI se usa con `NoneRetryStrategy`: un `Out of host capacity` vuelve de inmediato y no agota reintentos internos.
 - Si ya existe `vps-laboratorio`, no se lanza otra: se avisa al workflow y el sniper se desactiva.
 - `Out of host capacity` es el resultado normal: la ejecución termina en verde y espera al siguiente ciclo.
