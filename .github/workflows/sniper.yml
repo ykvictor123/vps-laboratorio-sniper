@@ -1,7 +1,7 @@
 name: sniper-a1
 
-# Un solo objetivo: crear vps-laboratorio (VM.Standard.A1.Flex, 2 OCPU / 12 GB
-# o 1 OCPU / 6 GB) mientras haya capacidad en us-phoenix-1.
+# Un solo objetivo: crear vps-laboratorio (VM.Standard.A1.Flex, 2 OCPU / 12 GB)
+# mientras haya capacidad en us-phoenix-1.
 #
 # Dos vias de disparo, con el mismo trabajo:
 #   - workflow_dispatch: cada ejecucion hace OCI_ATTEMPTS intentos y, si no hay
