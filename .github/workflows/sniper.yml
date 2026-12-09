@@ -67,8 +67,22 @@ jobs:
         with:
           python-version: "3.12"
 
+      # El runner es efimero: sin cache, pip reinstala el SDK (~25 s) en cada
+      # ejecucion. Se guarda el SDK ya instalado y se reutiliza mientras no
+      # cambie la version de Python ni la del SDK.
+      - name: SDK de OCI en cache
+        id: oci_sdk
+        uses: actions/cache@v6
+        with:
+          path: ~/.oci-sdk-2.193.0-py312
+          key: oci-sdk-2.193.0-py312-v1
+
       - name: Instalar SDK de OCI
-        run: pip install --disable-pip-version-check "oci==2.193.0"
+        if: steps.oci_sdk.outputs.cache-hit != 'true'
+        run: pip install --disable-pip-version-check --target "$HOME/.oci-sdk-2.193.0-py312" "oci==2.193.0"
+
+      - name: Activar SDK de OCI
+        run: echo "PYTHONPATH=$HOME/.oci-sdk-2.193.0-py312" >> "$GITHUB_ENV"
 
       - name: Intentos (un AD por intento)
         id: launch
