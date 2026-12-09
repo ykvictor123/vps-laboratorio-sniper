@@ -38,7 +38,7 @@ NAME = os.environ.get("INSTANCE_NAME", "vps-laboratorio")
 # asi que 1:8 se redondearia a 1:6.
 SHAPES = [
     tuple(float(v) for v in item.split(":"))
-    for item in os.environ.get("OCI_SHAPES", "2:12,1:6").split(",") if item.strip()
+    for item in os.environ.get("OCI_SHAPES", "2:12").split(",") if item.strip()
 ]
 
 
